@@ -17,13 +17,12 @@ This tool downloads Amtrak’s official GTFS feed and applies the following modi
 * Completely removes the following routes:
   * `Capitol Corridor`
     * Capitol Corridor is removed because the [511.org GTFS feed](https://511.org/open-data/transit) should be used instead
+  * `Shore Line East` - You should use [`sle-gtfs`](https://github.com/ethanc8/sle-gtfs) instead, which converts it from PDF
+    * The current Amtrak data is basically completely incorrect.
 * Removes broken shapes
   * `California Zephyr` and `Floridian` have their shapes removed, as they are known to be incorrect
   * All shapes with more than 0.1° coordinate jump between consecutive points are removed
   * The broken shapes are just removed from the trips; we do not currently remove them from `shapes.txt`
-* Fixes Shore Line East
-  * The color and name of the routes are corrected
-  * All trips with train numbers starting with `9` are removed, as such trips do not exist in the [PDF timetable](https://shorelineeast.com/wp-content/uploads/2025/09/SLE-Oct.-5-website-Schedule_R2_09262025.pdf)
 
 ## Potentially broken trip logging
 
