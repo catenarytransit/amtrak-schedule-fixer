@@ -4,7 +4,7 @@
 
 ## 0. Implementation status (2026-11-26)
 
-Implemented and tested against the live feeds: `src/feed.rs`, `src/thruway/{config,amtrak,gr,operators}.rs`, `thruway.toml`, unit tests (`src/thruway/tests.rs`) and live-feed checks (`tests/thruway_regression.rs`). Rollout steps 1 to 4 and 6 are done; step 5 (Route 21) is not.
+Implemented and tested against the live feeds: `src/feed.rs`, `src/thruway/{config,amtrak,gr,operators}.rs`, `thruway.toml`, unit tests (`src/thruway/tests.rs`) and live-feed checks (`tests/thruway_regression.rs`). All rollout steps are done, plus automatic downloads of the operator feeds.
 
 Differences from the design below, found while implementing:
 
@@ -13,8 +13,9 @@ Differences from the design below, found while implementing:
 - **Route 99 matching** is by first stop, departure time and weekday pattern (not by stop ID, which differs between 511 and Amtrak). All 50 511 trips match once the dual number is accepted.
 - **Config:** `thruway.toml` also holds `[[operator_route]]`, `[[remove_route]]`, `[[operator_fix]]`, `[[trip_name]]`, `[[yarts_trip]]`, `[[retime]]` (shifts are `[stop, from, to]` in Pacific and are applied only where the existing time equals `from`) and `[[stop_fix]]`.
 - **One route per corridor in the Amtrak feed.** Its `agency_id` is the most common agency among the corridor's trips (the operator-specific routes AG had are removed once unused).
-- **Not wired up:** downloading the operator feeds (the CLI takes local paths; the 511.org feed needs an API key) and Route 21.
-- **The default run with no operator feeds** still assigns Routes 5 and 40 from AG (with garbage times) and prints a warning, so CI should pass the operator and Gold Runner feeds before this is considered finished.
+- **Downloads:** the default run downloads every operator feed (URLs in the README and `src/thruway/download.rs`). The Gold Runner feed must be SJJPA's own (the CloudFront URL): the Trillium feed for the same agency is rail only. The 511.org key comes from the `API_KEY_511` environment variable (a GitHub secret of that name); without it that feed is skipped with a warning. A feed that downloads but lacks the route it should own (for example a Gold Runner feed without Route 40) is treated as not provided, so the Amtrak trips are kept.
+- **Route 21** is built from `[[synthetic]]` entries in `thruway.toml` (8 buses from the Capitol Corridor bus timetable, effective 8/27/2026), with the Amtrak stop IDs, scheduled from the build date to the end of Route 17's service. Only 6299 is confirmed by the booking portal. The day patterns are as printed (6297: Thu/Fri; 6296: Fri/Mon). A number is skipped once Amtrak publishes it.
+- **No `amtrak.zip` is written** to the output directory; the Amtrak feed stays in `./amtrak-gtfs` for the existing pfaedle steps.
 
 ## 1. Goal
 

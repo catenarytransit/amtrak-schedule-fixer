@@ -26,7 +26,7 @@ fn get<'a>(r: &'a Row, k: &str) -> &'a str {
 fn california_thruway_buses_have_numbered_routes() -> Result<(), Box<dyn Error>> {
     let routes = rows("routes.txt")?;
     let trips = rows("trips.txt")?;
-    for number in ["1", "1C", "3", "6", "7", "10", "17", "19", "20", "39", "99"] {
+    for number in ["1", "1C", "3", "6", "7", "10", "17", "19", "20", "21", "39", "99"] {
         let name = format!("Thruway {number}");
         let route = routes
             .iter()

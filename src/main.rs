@@ -58,7 +58,7 @@ const EWR_LON: f64 = -74.190556;
 async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let skip_download = args.iter().any(|a| a == "--skip-download");
-    let thruway_inputs = thruway::Inputs::from_args(&args)?;
+    let mut thruway_inputs = thruway::Inputs::from_args(&args)?;
     println!("Bundled IANA time zone database: {}", jiff_tzdb::VERSION);
     let timezone_database = jiff::tz::TimeZoneDatabase::bundled();
     let client = reqwest::Client::new();
@@ -529,7 +529,11 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     }
 
     surfliner::apply(&target_dir)?;
-    thruway::run(&target_dir, &thruway_inputs)?;
+    let mut warnings = Vec::new();
+    if !thruway_inputs.offline {
+        thruway::download::fetch_missing(&client, &mut thruway_inputs, &mut warnings).await?;
+    }
+    thruway::run(&target_dir, &thruway_inputs, warnings)?;
     Ok(())
 }
 

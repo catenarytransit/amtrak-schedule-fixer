@@ -2,6 +2,7 @@
 
 pub mod amtrak;
 pub mod config;
+pub mod download;
 pub mod gr;
 pub mod operators;
 #[cfg(test)]
@@ -12,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Optional inputs for the operator feeds; each is a GTFS zip or directory.
-#[derive(Default, Debug, Clone)]
+#[derive(Debug, Clone)]
 pub struct Inputs {
     pub gr: Option<PathBuf>,
     pub five_eleven: Option<PathBuf>,
@@ -20,7 +21,26 @@ pub struct Inputs {
     pub eldorado: Option<PathBuf>,
     pub yarts: Option<PathBuf>,
     /// Where fixed operator feeds are written (directories and zips).
-    pub out: Option<PathBuf>,
+    pub out: PathBuf,
+    /// Where downloaded operator feeds are saved.
+    pub downloads: PathBuf,
+    /// Do not download operator feeds that were not given on the command line.
+    pub offline: bool,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            gr: None,
+            five_eleven: None,
+            raba: None,
+            eldorado: None,
+            yarts: None,
+            out: PathBuf::from("thruway-out"),
+            downloads: PathBuf::from("thruway-downloads"),
+            offline: false,
+        }
+    }
 }
 
 impl Inputs {
@@ -28,22 +48,19 @@ impl Inputs {
         let mut inputs = Self::default();
         let mut it = args.iter();
         while let Some(arg) = it.next() {
-            let target = match arg.as_str() {
-                "--gr" => &mut inputs.gr,
-                "--511" => &mut inputs.five_eleven,
-                "--raba" => &mut inputs.raba,
-                "--eldorado" => &mut inputs.eldorado,
-                "--yarts" => &mut inputs.yarts,
-                "--out" => &mut inputs.out,
-                "--skip-download" => continue,
+            let mut path = || it.next().map(PathBuf::from).ok_or(format!("{arg} needs a path"));
+            match arg.as_str() {
+                "--gr" => inputs.gr = Some(path()?),
+                "--511" => inputs.five_eleven = Some(path()?),
+                "--raba" => inputs.raba = Some(path()?),
+                "--eldorado" => inputs.eldorado = Some(path()?),
+                "--yarts" => inputs.yarts = Some(path()?),
+                "--out" => inputs.out = path()?,
+                "--downloads" => inputs.downloads = path()?,
+                "--offline" => inputs.offline = true,
+                "--skip-download" => {}
                 other => return Err(format!("unknown argument {other}")),
-            };
-            *target = Some(PathBuf::from(it.next().ok_or(format!("{arg} needs a path"))?));
-        }
-        if inputs.out.is_none()
-            && (inputs.gr.is_some() || inputs.five_eleven.is_some() || inputs.raba.is_some() || inputs.eldorado.is_some() || inputs.yarts.is_some())
-        {
-            return Err("--out is required when operator feeds are given".into());
+            }
         }
         Ok(inputs)
     }
@@ -59,44 +76,56 @@ fn fixed(out: &Path, name: &str, input: &Path, f: impl FnOnce(&Path) -> Result<(
 
 /// Run every Thruway fix. `amtrak_root` is the already-extracted Amtrak GTFS
 /// (modified in place); operator feeds are extracted under `inputs.out`.
-pub fn run(amtrak_root: &Path, inputs: &Inputs) -> Result<()> {
+pub fn run(amtrak_root: &Path, inputs: &Inputs, mut warnings: Vec<String>) -> Result<()> {
     let cfg = config::load();
-    let mut warnings: Vec<String> = vec![];
     let mut provided: HashSet<String> = HashSet::new();
     let mut index = amtrak::Index::default();
 
     // Phase 1: operator feeds. The Amtrak feed is read (not modified) for bus numbers.
-    if let Some(out) = &inputs.out {
+    {
+        let out = &inputs.out;
         std::fs::create_dir_all(out)?;
         if let Some(path) = &inputs.five_eleven {
             fixed(out, "511", path, |dir| {
                 index = operators::fix_511(dir, amtrak_root, &cfg, &mut warnings)?;
                 Ok(())
             })?;
-            provided.insert("511".into());
+            if !index.dedupe_short_names.is_empty() {
+                provided.insert("511".into());
+            } else {
+                warnings.push("no 511 trips matched Amtrak buses; keeping the Amtrak Capitol Corridor buses".into());
+            }
         }
         for (name, path) in [("raba", &inputs.raba), ("eldorado", &inputs.eldorado), ("yarts", &inputs.yarts)] {
             if let Some(path) = path {
-                fixed(out, name, path, |dir| operators::fix_small(name, dir, &cfg, &mut warnings))?;
-                provided.insert(name.into());
+                let mut ok = false;
+                fixed(out, name, path, |dir| {
+                    ok = operators::fix_small(name, dir, &cfg, &mut warnings)?;
+                    Ok(())
+                })?;
+                if ok {
+                    provided.insert(name.into());
+                }
             }
         }
     }
 
     // Phase 2: Gold Runner and Amtrak.
     let mut gr_dir = None;
-    if let (Some(out), Some(path)) = (&inputs.out, &inputs.gr) {
-        gr_dir = Some(fixed(out, "gr", path, |dir| gr::apply(dir, &cfg, &mut warnings))?);
-        provided.insert("gr".into());
+    if let Some(path) = &inputs.gr {
+        let mut ok = false;
+        gr_dir = Some(fixed(&inputs.out, "gr", path, |dir| {
+            ok = gr::apply(dir, &cfg, &mut warnings)?;
+            Ok(())
+        })?);
+        if ok {
+            provided.insert("gr".into());
+        }
     }
     amtrak::apply(amtrak_root, &cfg, &provided, &index, &mut warnings)?;
     if let Some(gr) = &gr_dir {
         check_compatible(amtrak_root, gr, &mut warnings)?;
     }
-    if let Some(out) = &inputs.out {
-        zip_dir(amtrak_root, &out.join("amtrak.zip"))?;
-    }
-
     println!("Thruway: finished with {} warning(s)", warnings.len());
     for w in &warnings {
         println!("  warning: {w}");

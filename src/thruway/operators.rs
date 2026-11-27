@@ -25,7 +25,9 @@ fn thruway_short_name(existing: &str, route: &str, append: bool) -> String {
 }
 
 /// RABA, El Dorado Transit and YARTS (small feeds).
-pub fn fix_small(feed_name: &str, root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<()> {
+/// Returns false if a route this feed is supposed to own is missing or has no trips (summer
+/// YARTS routes legitimately have none), in which case the Amtrak trips must be kept.
+pub fn fix_small(feed_name: &str, root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<bool> {
     let mut feed = Feed::load(root)?;
     let mut touched_route_ids: HashSet<String> = HashSet::new();
     for spec in cfg.operator_route.iter().filter(|s| s.feed == feed_name) {
@@ -138,7 +140,23 @@ pub fn fix_small(feed_name: &str, root: &Path, cfg: &Config, warnings: &mut Vec<
             warnings.push(format!("{feed_name}: route {route} has no scheduled trips"));
         }
     }
-    feed.save()
+    let owns_trips = cfg
+        .operator_route
+        .iter()
+        .filter(|s| s.feed == feed_name && !s.append)
+        .all(|s| {
+            feed.routes
+                .rows
+                .iter()
+                .filter(|r| route_matches(&s.route_id, &s.long_name, r))
+                .any(|r| feed.trips.rows.iter().any(|t| value(t, "route_id") == value(r, "route_id")))
+        })
+        && feed.routes.rows.iter().any(|r| value(r, "route_short_name").contains("Thruway"));
+    if !owns_trips {
+        warnings.push(format!("{feed_name}: expected Thruway route(s) missing or without trips; keeping the Amtrak trips"));
+    }
+    feed.save()?;
+    Ok(owns_trips)
 }
 
 // MARK: - 511.org

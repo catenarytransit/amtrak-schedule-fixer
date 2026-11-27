@@ -29,6 +29,7 @@ pub struct Table {
 }
 
 impl Table {
+    #[cfg(test)]
     pub fn new(headers: &[&str]) -> Self {
         Self {
             headers: headers.iter().map(|h| h.to_string()).collect(),

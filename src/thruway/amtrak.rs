@@ -227,6 +227,10 @@ pub fn apply(
         feed.routes.rows.push(route);
     }
 
+    // MARK: buses built from published timetables (Route 21)
+    let existing: HashSet<String> = ca.iter().map(|&i| value(&feed.trips.rows[i], "trip_short_name").to_owned()).collect();
+    add_synthetic(&mut feed, cfg, &existing, warnings);
+
     // MARK: dated retimes
     let ca_ids: HashMap<String, usize> = ca.iter().map(|&i| (value(&feed.trips.rows[i], "trip_id").to_owned(), i)).collect();
     let _ = ca_ids;
@@ -444,4 +448,151 @@ fn apply_retime(
         println!("Thruway: retime {} applied to {applied} trip variant(s) ({})", rt.id, rt.source);
     }
     Ok(())
+}
+
+// MARK: - Buses built from timetables
+
+const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DAY_COLUMNS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+struct Call {
+    stop: String,
+    seconds: i64, // Eastern, as in the Amtrak feed
+    discharge_only: bool,
+    rest_stop: bool,
+}
+
+fn parse_calls(spec: &str) -> Option<Vec<Call>> {
+    spec.split_whitespace()
+        .map(|entry| {
+            let (stop, rest) = entry.split_once('@')?;
+            let (flag, time) = match rest.chars().next()? {
+                c @ ('D' | 'R') => (Some(c), &rest[1..]),
+                _ => (None, rest),
+            };
+            let pacific = seconds(time)?;
+            Some(Call {
+                stop: stop.to_owned(),
+                seconds: pacific + 3 * 3600,
+                discharge_only: flag == Some('D'),
+                rest_stop: flag == Some('R'),
+            })
+        })
+        .collect()
+}
+
+fn add_synthetic(feed: &mut Feed, cfg: &Config, existing: &HashSet<String>, warnings: &mut Vec<String>) {
+    if cfg.synthetic.is_empty() {
+        return;
+    }
+    let today = ymd(
+        jiff::tz::TimeZoneDatabase::bundled()
+            .get("America/Los_Angeles")
+            .map(|tz| tz.to_datetime(jiff::Timestamp::now()).date())
+            .unwrap_or_else(|_| jiff::civil::date(2026, 1, 1)),
+    );
+    // The same vehicles run Route 17, so the buses are scheduled through the end of its service.
+    let route17_services: HashSet<&str> = feed
+        .trips
+        .rows
+        .iter()
+        .filter(|t| value(t, "route_id") == "catenary-thruway-17")
+        .map(|t| value(t, "service_id"))
+        .collect();
+    let end = feed
+        .calendar
+        .rows
+        .iter()
+        .filter(|c| route17_services.contains(value(c, "service_id")))
+        .map(|c| value(c, "end_date").to_owned())
+        .max()
+        .unwrap_or_default();
+    if end.is_empty() || end < today {
+        warnings.push("Route 21: cannot determine an end date from Route 17; not adding the Route 21 buses".into());
+        return;
+    }
+    let agency = feed
+        .routes
+        .rows
+        .iter()
+        .find(|r| value(r, "route_id") == "catenary-thruway-17")
+        .map(|r| value(r, "agency_id").to_owned())
+        .unwrap_or_default();
+    let known_stops: HashSet<String> = feed.stops.rows.iter().map(|s| value(s, "stop_id").to_owned()).collect();
+
+    let mut added = 0;
+    for bus in &cfg.synthetic {
+        let Some(corridor) = cfg.corridor.iter().find(|c| c.id == bus.corridor) else {
+            warnings.push(format!("synthetic bus {}: unknown corridor {}", bus.number, bus.corridor));
+            continue;
+        };
+        if existing.contains(&bus.number) {
+            println!("Thruway: bus {} is now in the Amtrak feed; not building it", bus.number);
+            continue;
+        }
+        let Some(calls) = parse_calls(&bus.calls) else {
+            warnings.push(format!("synthetic bus {}: cannot parse its calls", bus.number));
+            continue;
+        };
+        if let Some(missing) = calls.iter().find(|c| !known_stops.contains(&c.stop)) {
+            warnings.push(format!("synthetic bus {}: stop {} is not in the Amtrak feed; skipped", bus.number, missing.stop));
+            continue;
+        }
+        // Route, created on first use.
+        let route_id = format!("catenary-thruway-{}", corridor.id);
+        if !feed.routes.rows.iter().any(|r| value(r, "route_id") == route_id) {
+            let mut route = Row::new();
+            set(&mut route, "route_id", &route_id);
+            set(&mut route, "agency_id", &agency);
+            set(&mut route, "route_short_name", corridor.short_name());
+            set(&mut route, "route_long_name", &corridor.long_name);
+            set(&mut route, "route_type", "3");
+            set(&mut route, "route_color", THRUWAY_COLOR);
+            set(&mut route, "route_text_color", THRUWAY_TEXT_COLOR);
+            feed.routes.rows.push(route);
+        }
+        // Service for this day pattern.
+        let service_id = format!("catenary-thruway-{}-{}", corridor.id, bus.days.join("-"));
+        if !feed.calendar.rows.iter().any(|c| value(c, "service_id") == service_id) {
+            let mut cal = Row::new();
+            set(&mut cal, "service_id", &service_id);
+            for (day, column) in DAYS.iter().zip(DAY_COLUMNS) {
+                set(&mut cal, column, if bus.days.iter().any(|d| d == day) { "1" } else { "0" });
+            }
+            set(&mut cal, "start_date", &today);
+            set(&mut cal, "end_date", &end);
+            feed.calendar.rows.push(cal);
+        }
+        let trip_id = format!("catenary-thruway-{}-{}", corridor.id, bus.number);
+        feed.trips.rows.retain(|t| value(t, "trip_id") != trip_id);
+        feed.times.rows.retain(|t| value(t, "trip_id") != trip_id);
+        let mut trip = Row::new();
+        set(&mut trip, "route_id", &route_id);
+        set(&mut trip, "service_id", &service_id);
+        set(&mut trip, "trip_id", &trip_id);
+        set(&mut trip, "trip_short_name", &bus.number);
+        set(&mut trip, "trip_headsign", &bus.headsign);
+        set(&mut trip, "direction_id", bus.direction);
+        feed.trips.rows.push(trip);
+        for (i, call) in calls.iter().enumerate() {
+            let mut st = Row::new();
+            set(&mut st, "trip_id", &trip_id);
+            set(&mut st, "arrival_time", clock(call.seconds));
+            set(&mut st, "departure_time", clock(call.seconds));
+            set(&mut st, "stop_id", &call.stop);
+            set(&mut st, "stop_sequence", i + 1);
+            set(&mut st, "pickup_type", if call.discharge_only { "1" } else { "0" });
+            set(&mut st, "drop_off_type", if call.rest_stop { "1" } else { "0" });
+            set(&mut st, "timepoint", "1");
+            feed.times.rows.push(st);
+        }
+        added += 1;
+    }
+    for col in ["trip_headsign", "direction_id"] {
+        feed.trips.ensure_column(col);
+    }
+    for col in ["pickup_type", "drop_off_type", "timepoint"] {
+        feed.times.ensure_column(col);
+    }
+    println!("Thruway: built {added} Route 21 bus trips from the Capitol Corridor timetable");
 }

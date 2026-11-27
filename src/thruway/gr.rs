@@ -7,7 +7,10 @@ use crate::feed::{Feed, Result, set, value};
 use std::collections::HashSet;
 use std::path::Path;
 
-pub fn apply(root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<()> {
+/// Returns false if a corridor Gold Runner is supposed to own has no trips in the feed;
+/// the Amtrak trips for it must then be kept.
+pub fn apply(root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<bool> {
+    let mut complete = true;
     let mut feed = Feed::load(root)?;
     let mut remove_routes: HashSet<String> = HashSet::new();
     for route in feed.routes.rows.iter_mut() {
@@ -45,7 +48,8 @@ pub fn apply(root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<()
             })
         });
         if !has_trips {
-            warnings.push(format!("GR-GTFS has no trips for Thruway {}", corridor.route));
+            warnings.push(format!("GR-GTFS has no trips for Thruway {}; keeping the Amtrak trips", corridor.route));
+            complete = false;
         }
         let today = crate::feed::today_plus(0);
         let soon = crate::feed::today_plus(30);
@@ -78,5 +82,6 @@ pub fn apply(root: &Path, cfg: &Config, warnings: &mut Vec<String>) -> Result<()
         }
     }
     println!("Thruway: GR feed: removed {} Thruway trips", trips.len());
-    feed.save()
+    feed.save()?;
+    Ok(complete)
 }

@@ -19,7 +19,7 @@ Passengers see the route number and the trip number (`trip_short_name`) in Caten
 | Abbreviation | Source |
 |---|---|
 | **AG** | Amtrak's public GTFS (`content.amtrak.com/content/gtfs/GTFS.zip`). Times are Eastern (see conventions). |
-| **GR-GTFS** | Gold Runner's GTFS (`GRGTFS.zip`, from the Trillium-run Gold Runner service). Times are Pacific. Currently used here for Gold Runner trains; its Thruway buses overlap AG's. |
+| **GR-GTFS** | Gold Runner's GTFS (`GRGTFS.zip`, published by the San Joaquin Joint Powers Authority at `d34tiw64n5z4oh.cloudfront.net`; the Trillium feed for the same agency is rail only). Times are Pacific. Currently used here for Gold Runner trains; its Thruway buses overlap AG's. |
 | **511-GTFS** | 511.org (MTC) regional GTFS, agency `AM` ("Amtrak" in the `GTFSTransitData_RG.zip` feed, which includes Capitol Corridor trains and the CC buses). Route IDs and trip IDs have prefixes like `AM:SF`. Trips have no `trip_short_name`. |
 | RABA | Redding Area Bus Authority GTFS. |
 | El Dorado | El Dorado Transit GTFS. |

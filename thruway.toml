@@ -379,3 +379,82 @@ feed = "eldorado"
 route_id = "18999"
 last_stop_from = "17:50:00"
 last_stop_to = "17:30:00"
+
+# --- Route 21 (Capitol Corridor "21 Express" and regular buses, San Jose - Los Angeles) -----
+# These 62xx buses are in no Amtrak feed; they are built from the Capitol Corridor bus
+# timetable ("Effective August 27, 2026"). Only 6299 has been confirmed by the booking
+# portal (Sat 12/12/2026 SLO 1:10 PM, UCSB 3:05, Santa Barbara 3:25, LA 5:25 PM).
+# calls: STOP@[flag]HH:MM in Pacific time, 24:00+ after midnight; flag D = discharge only
+# (no pickup), R = rest stop (no drop-off). Service runs from the build date until the
+# last day of the Amtrak Route 17 buses (the same vehicles). If Amtrak adds a number
+# below to its own feed, the built trip is skipped.
+
+[[corridor]]
+id = "21"
+route = "21"
+long_name = "San Jose – San Luis Obispo – Santa Barbara – Los Angeles"
+owner = "amtrak"
+
+[[synthetic]]
+corridor = "21"
+number = "6297"
+headsign = "Los Angeles"
+direction = 0
+days = ["thu", "fri"]
+calls = "SJC@07:50 SLP@10:45 SLO@11:30 SBU@13:25 SBA@13:45 LAX@D15:45"
+
+[[synthetic]]
+corridor = "21"
+number = "6299"
+headsign = "Los Angeles"
+direction = 0
+days = ["sat", "sun"]
+calls = "SJC@09:30 SLP@12:25 SLO@13:10 SBU@15:05 SBA@15:25 LAX@D17:25"
+
+[[synthetic]]
+corridor = "21"
+number = "6241"
+headsign = "Los Angeles"
+direction = 0
+days = ["mon", "tue", "wed", "thu", "fri"]
+calls = "SJC@15:20 SNS@16:40 KGC@R17:50 PRB@18:45 SLP@19:15 SLO@19:25 GVB@20:05 SAT@20:30 SBU@21:40 SBA@21:55 OXN@22:50 WES@23:55 LAX@D24:20"
+
+[[synthetic]]
+corridor = "21"
+number = "6287"
+headsign = "Los Angeles"
+direction = 0
+days = ["sat", "sun"]
+calls = "SJC@14:55 SNS@16:15 KGC@R17:25 PRB@18:20 SLP@18:50 SLO@19:00 GVB@19:40 SAT@20:05 SBU@21:15 SBA@21:30 OXN@22:25 WES@23:30 LAX@D23:55"
+
+[[synthetic]]
+corridor = "21"
+number = "6238"
+headsign = "San Jose"
+direction = 1
+days = ["mon", "tue", "wed", "thu", "fri"]
+calls = "LAX@04:50 WES@05:35 OXN@06:40 SBA@07:35 SBU@07:50 SAT@09:05 GVB@09:35 SLO@10:05 SLP@10:15 PRB@10:45 KGC@R12:00 SNS@13:00 SJC@D14:15"
+
+[[synthetic]]
+corridor = "21"
+number = "6286"
+headsign = "San Jose"
+direction = 1
+days = ["sat", "sun"]
+calls = "LAX@05:00 WES@05:45 OXN@06:50 SBA@07:45 SBU@08:00 SAT@09:15 GVB@09:45 SLO@10:15 SLP@10:25 PRB@10:55 KGC@R12:10 SNS@13:10 SJC@D14:25"
+
+[[synthetic]]
+corridor = "21"
+number = "6296"
+headsign = "San Jose"
+direction = 1
+days = ["mon", "fri"]
+calls = "LAX@09:00 SBA@11:00 SBU@11:20 SLO@13:45 SLP@14:00 SJC@D16:50"
+
+[[synthetic]]
+corridor = "21"
+number = "6298"
+headsign = "San Jose"
+direction = 1
+days = ["sat", "sun"]
+calls = "LAX@09:20 SBA@11:20 SBU@11:40 SLO@14:05 SLP@14:20 SJC@D17:10"

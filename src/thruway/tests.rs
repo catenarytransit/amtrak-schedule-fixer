@@ -35,7 +35,7 @@ fn amtrak_feed(dir: &PathBuf, trips: &[(&str, &str, &str, &[(&str, &str)])], cal
         vec![row(&[("route_id", "R"), ("agency_id", "A"), ("route_long_name", "Thruway"), ("route_type", "3")])],
     );
     let mut stops = vec![];
-    for (id, lat) in [("EMY", "37.8"), ("SFC", "37.78"), ("SAC", "38.58"), ("RSV", "38.75"), ("OKJ", "37.8"), ("SJC", "37.3"), ("GLY", "37.0")] {
+    for (id, lat) in [("EMY", "37.8"), ("SFC", "37.78"), ("SAC", "38.58"), ("RSV", "38.75"), ("OKJ", "37.8"), ("SJC", "37.3"), ("GLY", "37.0"), ("SLP", "35.3"), ("SLO", "35.28"), ("SBU", "34.4"), ("SBA", "34.42"), ("LAX", "34.05"), ("SNS", "36.7"), ("KGC", "36.2"), ("PRB", "35.6"), ("GVB", "35.1"), ("SAT", "34.9"), ("OXN", "34.2"), ("WES", "34.07")] {
         stops.push(row(&[("stop_id", id), ("stop_lat", lat), ("stop_lon", "-122.0"), ("stop_timezone", "America/Los_Angeles")]));
     }
     feed.stops = table(&["stop_id", "stop_lat", "stop_lon", "stop_timezone"], stops);
@@ -194,4 +194,41 @@ fn the_config_parses_and_every_gr_owned_corridor_has_a_number() {
         assert!(ids.insert(c.id.clone()), "duplicate corridor id {}", c.id);
         assert!(["amtrak", "gr", "511", "raba", "eldorado", "yarts"].contains(&c.owner.as_str()));
     }
+}
+
+#[test]
+fn route_21_buses_are_built_from_the_timetable_until_amtrak_publishes_them() {
+    let dir = temp("route21");
+    amtrak_feed(
+        &dir,
+        &[("a", "4770", "V1", &[("OKJ", "00:55:00"), ("EMY", "01:10:00"), ("SFC", "01:30:00"), ("SJC", "02:35:00")])],
+        &[("V1", "20260101", "20271122")],
+    );
+    run(&dir, &[], &amtrak::Index::default());
+    let feed = Feed::load(&dir).unwrap();
+    let trip = feed.trips.rows.iter().find(|t| value(t, "trip_short_name") == "6299").expect("6299 is built");
+    assert_eq!(value(trip, "route_id"), "catenary-thruway-21");
+    let calls: Vec<&Row> = feed.times.rows.iter().filter(|r| value(r, "trip_id") == value(trip, "trip_id")).collect();
+    // Booking portal, Sat 12/12/2026: SLO 1:10 PM and LA 5:25 PM Pacific (4:10 PM / 8:25 PM Eastern).
+    let at = |stop: &str| calls.iter().find(|r| value(r, "stop_id") == stop).map(|r| value(r, "departure_time").to_owned());
+    assert_eq!(at("SLO").as_deref(), Some("16:10:00"));
+    assert_eq!(at("LAX").as_deref(), Some("20:25:00"));
+    assert_eq!(value(calls.last().unwrap(), "pickup_type"), "1"); // discharge only at the end
+    let cal = feed.calendar.rows.iter().find(|c| value(c, "service_id") == value(trip, "service_id")).unwrap();
+    assert_eq!((value(cal, "saturday"), value(cal, "sunday"), value(cal, "monday")), ("1", "1", "0"));
+    assert_eq!(value(cal, "end_date"), "20271122");
+
+    // Once Amtrak publishes the number itself, we stop building it.
+    let dir = temp("route21b");
+    amtrak_feed(
+        &dir,
+        &[
+            ("a", "4770", "V1", &[("OKJ", "00:55:00"), ("EMY", "01:10:00"), ("SFC", "01:30:00"), ("SJC", "02:35:00")]),
+            ("b", "6299", "V1", &[("SJC", "12:30:00"), ("SLO", "16:10:00")]),
+        ],
+        &[("V1", "20260101", "20271122")],
+    );
+    run(&dir, &[], &amtrak::Index::default());
+    let feed = Feed::load(&dir).unwrap();
+    assert_eq!(feed.trips.rows.iter().filter(|t| value(t, "trip_short_name") == "6299").count(), 1);
 }

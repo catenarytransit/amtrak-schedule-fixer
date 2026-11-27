@@ -25,6 +25,8 @@ pub struct Config {
     pub remove_route: Vec<RemoveRoute>,
     #[serde(default)]
     pub operator_fix: Vec<OperatorFix>,
+    #[serde(default)]
+    pub synthetic: Vec<Synthetic>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -116,6 +118,17 @@ pub struct OperatorRoute {
 pub struct RemoveRoute {
     pub feed: String,
     pub route_id: String,
+}
+
+/// A bus that is in no feed and is built from a published timetable.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Synthetic {
+    pub corridor: String,
+    pub number: String,
+    pub headsign: String,
+    pub direction: u8,
+    pub days: Vec<String>,
+    pub calls: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]

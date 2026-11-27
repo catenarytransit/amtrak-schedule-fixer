@@ -2,6 +2,10 @@ name: Update Amtrak files
 
 on:
   workflow_call:
+    secrets:
+      API_KEY_511:
+        description: 511.org API key, used to download the Capitol Corridor bus data
+        required: false
 
 jobs:
   upload-release-asset:
@@ -60,6 +64,23 @@ jobs:
 
       - name: Process
         run: cargo run --release
+        env:
+          # Repository secret holding the 511.org API key. Without it the 511.org
+          # feed is skipped (with a warning) and Capitol Corridor buses are left
+          # in the Amtrak feed.
+          API_KEY_511: ${{ secrets.API_KEY_511 }}
+
+      - name: Upload fixed operator feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in gr 511 raba eldorado yarts; do
+            if [ -f "thruway-out/$name.zip" ]; then
+              cp "thruway-out/$name.zip" "thruway-$name-gtfs-fixed.zip"
+              gh release upload latest "thruway-$name-gtfs-fixed.zip" --clobber
+            fi
+          done
+        shell: bash
 
       - name: Make shapeless version
         run: |
