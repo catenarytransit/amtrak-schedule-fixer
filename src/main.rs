@@ -1,5 +1,7 @@
 mod coast_starlight;
+mod feed;
 mod surfliner;
+mod thruway;
 
 use bytesize::ByteSize;
 use std::collections::HashMap;
@@ -54,14 +56,17 @@ const EWR_LON: f64 = -74.190556;
 // MARK: - main()
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let skip_download = args.iter().any(|a| a == "--skip-download");
+    let thruway_inputs = thruway::Inputs::from_args(&args)?;
     println!("Bundled IANA time zone database: {}", jiff_tzdb::VERSION);
     let timezone_database = jiff::tz::TimeZoneDatabase::bundled();
     let client = reqwest::Client::new();
-    let mut dest = File::create("./amtrak-gtfs.zip")?;
 
     let target_dir = PathBuf::from("./amtrak-gtfs");
 
-    if DOWNLOAD_AND_UNZIP_INIT {
+    if DOWNLOAD_AND_UNZIP_INIT && !skip_download {
+        let mut dest = File::create("./amtrak-gtfs.zip")?;
         let response = client.get(GTFS_URL).send().await?;
 
         println!("Finished downloading Amtrak GTFS file");
@@ -524,6 +529,7 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     }
 
     surfliner::apply(&target_dir)?;
+    thruway::run(&target_dir, &thruway_inputs)?;
     Ok(())
 }
 

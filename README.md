@@ -24,6 +24,19 @@ This tool downloads Amtrak’s official GTFS feed and applies the following modi
   * All shapes with more than 0.1° coordinate jump between consecutive points are removed
   * The broken shapes are just removed from the trips; we do not currently remove them from `shapes.txt`
 
+## California Thruway routes
+
+The Amtrak GTFS has no route numbers for California Thruway buses. `src/thruway/` assigns them (`Thruway 3`, `Thruway 20`, ...) and fixes the feeds that carry the authoritative version of some corridors. Corridors, owners, naming and dated overrides live in [`thruway.toml`](thruway.toml). The evidence behind each choice is in [`docs/llm-specs/california-thruway-discrepancies.md`](docs/llm-specs/california-thruway-discrepancies.md) and the design in [`docs/llm-specs/california-thruway-implementation.md`](docs/llm-specs/california-thruway-implementation.md).
+
+Run with no arguments it only fixes the Amtrak feed. To fix the operator feeds as well (each a GTFS zip or directory), pass them and an output directory; trip IDs are never changed:
+
+```bash
+cargo run --release -- --gr gold-runner.zip --511 511-rg.zip --raba raba.zip \
+  --eldorado eldorado.zip --yarts yarts.zip --out out/
+```
+
+This writes `out/{amtrak,gr,511,raba,eldorado,yarts}` (directories and zips). `--skip-download` reuses the `./amtrak-gtfs` directory instead of downloading. Warnings (unclassified trips, expiring service, overrides that no longer apply) are printed at the end of the run.
+
 ## Potentially broken trip logging
 
 Checks trips for departure after midnight in non-Eastern timezones.
