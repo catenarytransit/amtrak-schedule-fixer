@@ -21,6 +21,9 @@ jobs:
       - name: Install ZIP utility
         run: sudo apt-get update && sudo apt-get install -y zip
       - name: Download, fix and validate feed (without pfaedle)
+        env:
+          # Not available to pull requests from forks; the fixer then skips 511.org.
+          API_KEY_511: ${{ secrets.API_KEY_511 }}
         run: |
           latest=$(curl --fail --silent --show-error --retry 3 https://data.iana.org/time-zones/tzdb/version)
           LATEST_IANA_TZDB_VERSION="$latest" bash scripts/test-amtrak-no-pfaedle.sh

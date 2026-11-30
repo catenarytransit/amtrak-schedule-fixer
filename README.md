@@ -17,13 +17,28 @@ This tool downloads Amtrak’s official GTFS feed and applies the following modi
 * Completely removes the following routes:
   * `Capitol Corridor`
     * Capitol Corridor is removed because the [511.org GTFS feed](https://511.org/open-data/transit) should be used instead
+  * `Shore Line East` - You should use [`sle-gtfs`](https://github.com/ethanc8/sle-gtfs) instead, which converts it from PDF
+    * The current Amtrak data is basically completely incorrect.
 * Removes broken shapes
   * `California Zephyr` and `Floridian` have their shapes removed, as they are known to be incorrect
   * All shapes with more than 0.1° coordinate jump between consecutive points are removed
   * The broken shapes are just removed from the trips; we do not currently remove them from `shapes.txt`
-* Fixes Shore Line East
-  * The color and name of the routes are corrected
-  * All trips with train numbers starting with `9` are removed, as such trips do not exist in the [PDF timetable](https://shorelineeast.com/wp-content/uploads/2025/09/SLE-Oct.-5-website-Schedule_R2_09262025.pdf)
+
+## California Thruway routes
+
+The Amtrak GTFS has no route numbers for California Thruway buses. `src/thruway/` assigns them (`Thruway 3`, `Thruway 20`, ...) and fixes the feeds that carry the authoritative version of some corridors. Corridors, owners, naming and dated overrides live in [`thruway.toml`](thruway.toml). The evidence behind each choice is in [`docs/llm-specs/california-thruway-discrepancies.md`](docs/llm-specs/california-thruway-discrepancies.md) and the design in [`docs/llm-specs/california-thruway-implementation.md`](docs/llm-specs/california-thruway-implementation.md).
+
+Run with no arguments, the tool downloads the Amtrak feed and every operator feed, fixes them, and writes the fixed operator feeds to `thruway-out/` (directories and zips; downloads are kept in `thruway-downloads/`). Trip IDs are never changed.
+
+| Feed | Downloaded from |
+|---|---|
+| Gold Runner | SJJPA, `https://d34tiw64n5z4oh.cloudfront.net/wp-content/uploads/GRGTFS.zip` |
+| RABA | `https://gtfs.remix.com/redding_area_bus_authority.zip` |
+| El Dorado Transit | Trillium, `https://data.trilliumtransit.com/gtfs/eldoradotransit-ca-us/eldoradotransit-ca-us.zip` |
+| YARTS | Planeteria, `https://www.planeteria.com/gtfs/yosemite-ca-us/yosemite-ca-us-gtfs.zip` |
+| 511.org (Capitol Corridor buses) | `https://api.511.org/transit/datafeeds?operator_id=RG`, which needs an API key in the `API_KEY_511` environment variable (a GitHub secret of the same name in the workflows). Without it this feed is skipped with a warning and the Capitol Corridor buses stay in the Amtrak output. |
+
+Options: `--offline` (do not download operator feeds), `--skip-download` (reuse `./amtrak-gtfs`), `--out DIR`, `--downloads DIR`, and `--gr`, `--511`, `--raba`, `--eldorado`, `--yarts` with a local zip or directory instead of downloading. Warnings (unclassified trips, expiring service, overrides that no longer apply, a feed that is missing a route it should own) are printed at the end of the run. When an operator feed is missing what it should own, the matching Amtrak trips are kept.
 
 ## Potentially broken trip logging
 
@@ -39,8 +54,7 @@ Flagged trips are only logged; nothing is done to them.
 
 ## Other notes
 
-* Gold Runner (formerly San Joaquins) is no longer included in the official Amtrak GTFS timetable. Instead, it should be retrieved from Trillium: `https://data.trilliumtransit.com/gtfs/sanjoaquins-ca-us/sanjoaquins-ca-us.zip`
-  * See entry [`mdb-2295`](https://mobilitydatabase.org/feeds/gtfs/mdb-2295) in Mobility Database.
+* Gold Runner (formerly San Joaquins) is no longer included in the official Amtrak GTFS timetable. Use the feed published by SJJPA, `https://d34tiw64n5z4oh.cloudfront.net/wp-content/uploads/GRGTFS.zip` (see [`f-9q9-sanjoaquins`](https://www.transit.land/feeds/f-9q9-sanjoaquins) on Transitland). The Trillium feed for the same agency is rail only and has no Thruway buses.
 
 ## TODO
 

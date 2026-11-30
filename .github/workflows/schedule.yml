@@ -11,3 +11,5 @@ permissions:
 jobs:
   call-update:
     uses: ./.github/workflows/update.yml
+    secrets:
+      API_KEY_511: ${{ secrets.API_KEY_511 }}
