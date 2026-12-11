@@ -414,13 +414,8 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
             // variant. Do not alter weekday flags or future calendar ranges.
             let coast_variants = variants
                 .iter()
-                .map(|(index, start)| {
-                    Ok((
-                        calendars_to_write[*index].id.clone(),
-                        start.to_string().parse::<jiff::civil::Date>()?,
-                    ))
-                })
-                .collect::<Result<Vec<_>, jiff::Error>>()?;
+                .map(|(index, start)| (calendars_to_write[*index].id.clone(), *start))
+                .collect::<Vec<_>>();
             let additions = coast_starlight::historical_additions(
                 today,
                 &coast_variants,
@@ -461,7 +456,7 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
             println!("Existing historical exception for {route} train {train}; skipping");
             continue;
         }
-        calendars_to_write[index].start_date = history_start.parse()?;
+        calendars_to_write[index].start_date = history_start.parse::<jiff::civil::Date>()?;
         println!(
             "Extended {route} train {train} ({origin}) via {selected_id} back to {history_start}"
         );
@@ -595,5 +590,62 @@ fn make_calendar_for_trip_short_name(
             end_date: calendar.end_date,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod gtfs_schedule_compatibility {
+    use super::*;
+
+    #[test]
+    fn calendar_fix_preserves_jiff_dates_and_gtfs_csv_format() {
+        let input = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\noriginal,1,1,1,1,1,1,1,20261101,20270313\n";
+        let calendar: gtfs_structures::Calendar = csv::Reader::from_reader(input.as_bytes())
+            .deserialize()
+            .next()
+            .unwrap()
+            .unwrap();
+        let corrected = make_calendar_for_trip_short_name("trip", "1", calendar).unwrap();
+        assert_eq!(corrected.start_date, jiff::civil::date(2026, 11, 1));
+        assert_eq!(corrected.end_date, jiff::civil::date(2027, 3, 13));
+        assert!(corrected.monday && corrected.wednesday && corrected.saturday);
+        assert!(!corrected.tuesday && !corrected.thursday && !corrected.friday && !corrected.sunday);
+
+        let mut writer = csv::Writer::from_writer(Vec::new());
+        writer.serialize(corrected).unwrap();
+        let output = writer.into_inner().unwrap();
+        let mut reader = csv::Reader::from_reader(output.as_slice());
+        let headers = reader.headers().unwrap().clone();
+        let row = reader.records().next().unwrap().unwrap();
+        for (column, expected) in [
+            ("service_id", "catenary-1-trip"),
+            ("start_date", "20261101"),
+            ("end_date", "20270313"),
+            ("monday", "1"),
+            ("tuesday", "0"),
+        ] {
+            assert_eq!(row.get(headers.iter().position(|h| h == column).unwrap()), Some(expected));
+        }
+    }
+
+    #[test]
+    fn raw_stop_times_preserve_overnight_gtfs_times() {
+        let input = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\ntrain,25:01:02,25:03:04,station,1\n";
+        let stop_time: gtfs_structures::RawStopTime = csv::Reader::from_reader(input.as_bytes())
+            .deserialize()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stop_time.arrival_time, Some(25 * 3600 + 62));
+        assert_eq!(stop_time.departure_time, Some(25 * 3600 + 184));
+        let mut writer = csv::Writer::from_writer(Vec::new());
+        writer.serialize(stop_time).unwrap();
+        let output = writer.into_inner().unwrap();
+        let mut reader = csv::Reader::from_reader(output.as_slice());
+        let headers = reader.headers().unwrap().clone();
+        let row = reader.records().next().unwrap().unwrap();
+        for (column, expected) in [("arrival_time", "25:01:02"), ("departure_time", "25:03:04")] {
+            assert_eq!(row.get(headers.iter().position(|h| h == column).unwrap()), Some(expected));
+        }
     }
 }
