@@ -414,8 +414,14 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
             // variant. Do not alter weekday flags or future calendar ranges.
             let coast_variants = variants
                 .iter()
-                .map(|(index, start)| (calendars_to_write[*index].id.clone(), *start))
-                .collect::<Vec<_>>();
+                .map(|(index, start)| {
+                    // The published GTFS crate uses Jiff 0.2; the fixer uses Jiff 1.
+                    Ok((
+                        calendars_to_write[*index].id.clone(),
+                        start.to_string().parse::<jiff::civil::Date>()?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, jiff::Error>>()?;
             let additions = coast_starlight::historical_additions(
                 today,
                 &coast_variants,
@@ -456,7 +462,7 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
             println!("Existing historical exception for {route} train {train}; skipping");
             continue;
         }
-        calendars_to_write[index].start_date = history_start.parse::<jiff::civil::Date>()?;
+        calendars_to_write[index].start_date = history_start.parse()?;
         println!(
             "Extended {route} train {train} ({origin}) via {selected_id} back to {history_start}"
         );
@@ -606,8 +612,8 @@ mod gtfs_schedule_compatibility {
             .unwrap()
             .unwrap();
         let corrected = make_calendar_for_trip_short_name("trip", "1", calendar).unwrap();
-        assert_eq!(corrected.start_date, jiff::civil::date(2026, 11, 1));
-        assert_eq!(corrected.end_date, jiff::civil::date(2027, 3, 13));
+        assert_eq!(corrected.start_date.to_string(), "2026-11-01");
+        assert_eq!(corrected.end_date.to_string(), "2027-03-13");
         assert!(corrected.monday && corrected.wednesday && corrected.saturday);
         assert!(!corrected.tuesday && !corrected.thursday && !corrected.friday && !corrected.sunday);
 
