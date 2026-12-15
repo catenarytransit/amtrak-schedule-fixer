@@ -88,6 +88,9 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
         zip_extract::extract(Cursor::new(buf), &target_dir, true)?;
     }
 
+    // Accept the parser default for blank optional ticketing extension fields.
+    normalize_ticketing_type(&target_dir)?;
+
     println!("Reading official GTFS file");
 
     let gtfs_initial_read = gtfs_structures::Gtfs::from_path(&target_dir)?;
@@ -535,6 +538,44 @@ async fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
         thruway::download::fetch_missing(&client, &mut thruway_inputs, &mut warnings).await?;
     }
     thruway::run(&target_dir, &thruway_inputs, warnings)?;
+    // Synthetic Surfliner/Thruway rows may leave extension fields blank again.
+    normalize_ticketing_type(&target_dir)?;
+    // Validate the same schedule the realtime consumer will load, before packaging.
+    let validated = gtfs_structures::GtfsReader::default()
+        .read_shapes(false)
+        .read_from_path(&target_dir)?;
+    if validated.trips.is_empty() || validated.stops.is_empty() {
+        return Err("Fixed Amtrak GTFS has no trips or stops".into());
+    }
+    Ok(())
+}
+
+/// The GTFS ticketing extension defaults to 0 when its column is absent, but
+/// gtfs-structures 0.52 rejects empty cells when the column is present.
+fn normalize_ticketing_type(root: &std::path::Path) -> feed::Result<()> {
+    for name in ["trips.txt", "stop_times.txt"] {
+        let path = root.join(name);
+        // Leave files without the optional extension column unchanged.
+        let has_column = csv::Reader::from_path(&path)?
+            .headers()?
+            .iter()
+            .any(|h| h == "ticketing_type");
+        if !has_column {
+            continue;
+        }
+        let mut count = 0;
+        feed::rewrite(&path, |headers, row| {
+            if feed::field(headers, &row, "ticketing_type").trim().is_empty() {
+                count += 1;
+                Some(feed::replace_field(headers, &row, "ticketing_type", "0"))
+            } else {
+                Some(row)
+            }
+        })?;
+        if count > 0 {
+            println!("Normalized {count} blank ticketing_type cells in {name}");
+        }
+    }
     Ok(())
 }
 
@@ -602,6 +643,46 @@ fn make_calendar_for_trip_short_name(
 #[cfg(test)]
 mod gtfs_schedule_compatibility {
     use super::*;
+
+    #[test]
+    fn ticketing_normalization_preserves_values_and_allows_typed_parsing() -> feed::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "amtrak-ticketing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        std::fs::create_dir_all(&root)?;
+        let outcome = (|| -> feed::Result<()> {
+            let trips = root.join("trips.txt");
+            let times = root.join("stop_times.txt");
+            std::fs::write(&trips, "route_id,service_id,trip_id,ticketing_type,trip_headsign\nr,s,a,,\"City, CA\"\nr,s,b,1,Other\nr,s,c,0,Third\n")?;
+            std::fs::write(&times, "trip_id,arrival_time,departure_time,stop_id,stop_sequence,ticketing_type\na,25:01:02,25:03:04,x,1,\nb,12:00:00,12:00:00,y,1,1\nc,13:00:00,13:00:00,z,1,0\n")?;
+            normalize_ticketing_type(&root)?;
+            let parsed_trips = csv::Reader::from_path(&trips)?
+                .deserialize::<gtfs_structures::RawTrip>()
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let parsed_times = csv::Reader::from_path(&times)?
+                .deserialize::<gtfs_structures::RawStopTime>()
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            use gtfs_structures::TicketingType;
+            let expected = [TicketingType::Available, TicketingType::Unavailable, TicketingType::Available];
+            assert_eq!(parsed_trips.iter().map(|t| t.ticketing_type).collect::<Vec<_>>(), expected);
+            assert_eq!(parsed_times.iter().map(|t| t.ticketing_type).collect::<Vec<_>>(), expected);
+            assert_eq!(parsed_trips[0].trip_headsign.as_deref(), Some("City, CA"));
+            assert_eq!(parsed_times[0].departure_time, Some(25 * 3600 + 184));
+            let before = std::fs::read(&trips)?;
+            normalize_ticketing_type(&root)?;
+            assert_eq!(std::fs::read(&trips)?, before);
+
+            let no_column = b"route_id,service_id,trip_id\nr,s,a\n";
+            std::fs::write(&trips, no_column)?;
+            normalize_ticketing_type(&root)?;
+            assert_eq!(std::fs::read(&trips)?.as_slice(), no_column);
+            Ok(())
+        })();
+        std::fs::remove_dir_all(&root)?;
+        outcome
+    }
 
     #[test]
     fn calendar_fix_preserves_jiff_dates_and_gtfs_csv_format() {
