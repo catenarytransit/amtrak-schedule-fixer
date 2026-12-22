@@ -1,13 +1,15 @@
-//! Temporary, date-bounded Pacific Surfliner emergency timetable.
+//! Pacific Surfliner emergency and regular rail timetables.
 //! Source: Pacific Surfliner emergency bus bridge timetable, revised 2026-11-16.
 //! https://www.pacificsurfliner.com/globalassets/pdfs/schedules/13338768279_pacific-surfliner-timetable_sb-slo-emergency-bus-bridge-schedule_rev-11-16-26.pdf
 //! End date: operator travel advisory (Oct 17-Dec 7, 2026).
 //! https://www.pacificsurfliner.com/plan-your-trip/alerts/travel-advisories/
 //!
 //! The PDF uses Pacific local time; Amtrak's GTFS agency clock is Eastern.
-//! Only the affected service dates are changed. Existing matching trips (and
-//! their realtime IDs) are preferred over synthetic trips. Regular numbered
-//! Amtrak Connection buses are not rewritten by this patch.
+//! Regular timetable: effective 2026-11-01, document 13327457052_A, rev 2026-11-16.
+//! Regular rail service resumes after the emergency window, within the source
+//! rail calendar's published coverage. Existing matching trips (and their
+//! realtime IDs) are preferred over synthetic trips. Numbered Amtrak
+//! Connection buses are not rewritten by this patch.
 
 use jiff::{civil::{Date, Weekday, date}, Span};
 use std::{collections::{BTreeMap, HashMap, HashSet}, error::Error, path::Path};
@@ -133,10 +135,41 @@ const BRIDGES: &[(&str, &str)] = &[
     ("794", "SLO:1617 GVB:1642 GUA:1702 SBA:1850"),
 ];
 
-fn legs() -> Vec<Leg> {
+fn emergency_legs() -> Vec<Leg> {
     TRAINS.iter().map(|&(number, spec)| Leg { number, bus: false, calls: calls(spec) })
         .chain(BRIDGES.iter().map(|&(number, spec)| Leg { number, bus: true, calls: calls(spec) }))
         .collect()
+}
+
+// The regular timetable uses the same 27 train numbers and shared timings
+// south of Goleta. Six trains continue to/from SLO rather than a bus bridge.
+// Separate Santa Barbara arrival/departure times are printed for 774 and 786.
+fn regular_legs() -> Vec<Leg> {
+    TRAINS.iter().map(|&(number, spec)| {
+        let mut rail = calls(spec);
+        let (prefix, suffix) = match number {
+            "774" => ("SLO:0611 GVB:0631 GUA:0647 LPS:0721", ""),
+            "786" => ("SLO:1215 GVB:1235 GUA:1251 LPS:1334", ""),
+            "794" => ("SLO:1617 GVB:1637 GUA:1653 LPS:1726", ""),
+            "757" => ("", "LPS:0934 GUA:1008 GVB:1024 SLO:1053"),
+            "765" => ("", "LPS:1312 GUA:1352 GVB:1407 SLO:1437"),
+            "777" => ("", "LPS:1921 GUA:1957 GVB:2014 SLO:2052"),
+            _ => ("", ""),
+        };
+        if let Some(arrival) = match number {
+            "774" => Some("0846"),
+            "786" => Some("1501"),
+            _ => None,
+        } {
+            let sba = rail.iter_mut().find(|c| c.stop == "SBA").unwrap();
+            sba.arrival = hhmm(arrival);
+            sba.explicit_arrival = true;
+        }
+        let mut full = calls(prefix);
+        full.append(&mut rail);
+        full.extend(calls(suffix));
+        Leg { number, bus: false, calls: full }
+    }).collect()
 }
 
 fn seconds(t: &str) -> Option<i64> {
@@ -289,25 +322,70 @@ fn add_change(changes: &mut Changes, trip: &Row, day: Date, kind: &'static str) 
 }
 
 fn dates_between(start: Date, end: Date) -> impl Iterator<Item = Date> {
-    std::iter::successors(Some(start), move |d| (*d < end).then(|| shift(*d, 1)))
+    std::iter::successors((start <= end).then_some(start), move |d| (*d < end).then(|| shift(*d, 1)))
 }
 
 // Check each published trip independently, preserving correct active
 // upstream trips. A rail variant that still runs north of Goleta, or has
 // the wrong published timing, is disabled only on affected service dates.
 pub fn apply(root: &Path) -> Result<()> {
+    let regular = regular_window(&Feed::read(root)?)?;
+    apply_window(root, emergency_legs(), first_day(), last_day(), PREFIX)?;
+    if let Some((start, end)) = regular {
+        apply_window(root, regular_legs(), start, end, "catenary-surfliner-regular-202611")?;
+    }
+    Ok(())
+}
+
+// Bound the regular override to the rail services published by the upstream
+// feed. Do not extrapolate the November timetable beyond that coverage.
+fn regular_window(feed: &Feed) -> Result<Option<(Date, Date)>> {
+    let first = shift(last_day(), 1);
+    let services: HashSet<_> = feed.trips.rows.iter()
+        .filter(|t| feed.rail_routes.contains(value(t, "route_id")))
+        .map(|t| value(t, "service_id")).collect();
+    let mut bounds: Option<(Date, Date)> = None;
+    let mut include = |start: Date, end: Date| {
+        if end < first || start > end { return; }
+        let start = start.max(first);
+        bounds = Some(match bounds {
+            Some((a, b)) => (a.min(start), b.max(end)),
+            None => (start, end),
+        });
+    };
+    let parse = |s: &str| -> Result<Date> {
+        if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("Invalid Surfliner service date: {s}").into());
+        }
+        Ok(Date::new(s[0..4].parse()?, s[4..6].parse()?, s[6..8].parse()?)?)
+    };
+    for row in &feed.calendar.rows {
+        if services.contains(value(row, "service_id")) {
+            include(parse(value(row, "start_date"))?, parse(value(row, "end_date"))?);
+        }
+    }
+    for row in &feed.dates.rows {
+        if services.contains(value(row, "service_id")) && value(row, "exception_type") == "1" {
+            let day = parse(value(row, "date"))?;
+            include(day, day);
+        }
+    }
+    Ok(bounds)
+}
+
+fn apply_window(root: &Path, timetable: Vec<Leg>, start: Date, end: Date, prefix: &str) -> Result<()> {
     let mut feed = Feed::read(root)?;
     let mut changes = Changes::new();
     let mut missing: Vec<(Leg, Vec<String>, Option<String>)> = vec![];
     {
         let index = Index::new(&feed);
-        for leg in legs() {
+        for leg in timetable {
             let candidates = candidates(&feed, &leg);
             let exact: Vec<_> = candidates.iter().filter_map(|trip| {
                 matching_shift(&leg, index.rows(trip)).map(|s| (*trip, s))
             }).collect();
             let mut missing_days = vec![];
-            for day in dates_between(first_day(), last_day()) {
+            for day in dates_between(start, end) {
                 let active_exact: Vec<_> = exact.iter().filter(|(t, s)| index.active(t, shift(day, *s))).collect();
                 if leg.bus && !active_exact.is_empty() { continue; }
                 // Prefer an active matching upstream rail variant; otherwise
@@ -340,7 +418,7 @@ pub fn apply(root: &Path) -> Result<()> {
         }
     }
     if changes.is_empty() && missing.is_empty() {
-        println!("Pacific Surfliner emergency timetable already matches; no override needed");
+        println!("Pacific Surfliner timetable already matches; no override needed");
         return Ok(());
     }
 
@@ -361,7 +439,7 @@ pub fn apply(root: &Path) -> Result<()> {
     for (trip_id, edits) in changes {
         let trip = feed.trips.rows.iter_mut().find(|t| value(t, "trip_id") == trip_id).unwrap();
         let old = value(trip, "service_id").to_owned();
-        let service = unique(&format!("{PREFIX}-service-{trip_id}"), &mut occupied_services);
+        let service = unique(&format!("{prefix}-service-{trip_id}"), &mut occupied_services);
         if let Some(original) = feed.calendar.rows.iter().find(|r| value(r, "service_id") == old) {
             let mut row = original.clone();
             set(&mut row, "service_id", &service);
@@ -392,7 +470,7 @@ pub fn apply(root: &Path) -> Result<()> {
     let mut trip_ids: HashSet<String> = feed.trips.rows.iter().map(|r| value(r, "trip_id").to_owned()).collect();
     for (leg, days, template_route) in missing {
         let mode = if leg.bus { "bus" } else { "rail" };
-        let id = unique(&format!("{PREFIX}-{mode}-{}", leg.number), &mut trip_ids);
+        let id = unique(&format!("{prefix}-{mode}-{}", leg.number), &mut trip_ids);
         let service = unique(&format!("{id}-service"), &mut occupied_services);
         // Exception-only service is valid GTFS, but include a zero-weekday
         // calendar row for consumers expecting every service in calendar.txt.
@@ -460,12 +538,27 @@ fn add_exception(dates: &mut Table, service: &str, day: &str, kind: &str) {
     dates.rows.push(row);
 }
 
+/// Verify the regular timetable over the processed rail calendar's coverage.
+#[cfg(test)]
+pub fn verify_regular(root: &Path) -> Result<()> {
+    let (start, end) = regular_window(&Feed::read(root)?)?
+        .ok_or("No regular Pacific Surfliner service dates in the feed")?;
+    verify(root, start, end)
+}
+
 /// Verify the processed output for the requested dates (local Pacific dates).
 #[cfg(test)]
 pub fn verify(root: &Path, start: Date, end: Date) -> Result<()> {
     let feed = Feed::read(root)?;
     let index = Index::new(&feed);
-    for leg in legs() {
+    let timetable = if end <= last_day() {
+        emergency_legs()
+    } else if start > last_day() {
+        regular_legs()
+    } else {
+        return Err("Verify emergency and regular date windows separately".into());
+    };
+    for leg in timetable {
         let candidates = candidates(&feed, &leg);
         let exact: Vec<_> = candidates.iter().filter_map(|t| matching_shift(&leg, index.rows(t)).map(|s| (*t, s))).collect();
         for day in dates_between(start, end) {
@@ -492,7 +585,7 @@ mod tests {
     fn timetable_has_all_daily_trains_and_separate_bridges() {
         assert_eq!(TRAINS.len(), 27);
         assert_eq!(BRIDGES.len(), 6);
-        for leg in legs() {
+        for leg in emergency_legs() {
             assert!(leg.calls.len() >= 2);
             for pair in leg.calls.windows(2) {
                 assert!(pair[0].departure < pair[1].arrival, "nonmonotonic {}", leg.number);
@@ -501,7 +594,7 @@ mod tests {
             if leg.bus { assert!(!leg.calls.iter().any(|c| c.stop == "GTA" || c.stop == "LPS")); }
             else { assert!(!leg.calls.iter().any(|c| ["SLO", "GVB", "GUA", "LPS"].contains(&c.stop))); }
         }
-        let all = legs();
+        let all = emergency_legs();
         let rail777 = all.iter().find(|l| l.number == "777" && !l.bus).unwrap();
         let bus777 = all.iter().find(|l| l.number == "777" && l.bus).unwrap();
         assert_eq!(clock(rail777.calls[0].departure), "15:01:00");
@@ -516,13 +609,42 @@ mod tests {
     }
 
     #[test]
+    fn regular_timetable_restores_six_full_length_trains() {
+        let legs = regular_legs();
+        assert_eq!(legs.len(), 27);
+        assert!(legs.iter().all(|l| !l.bus));
+        for leg in &legs {
+            assert!(leg.calls.windows(2).all(|p| p[0].departure < p[1].arrival));
+            assert!(leg.calls.iter().all(|c| c.arrival <= c.departure));
+        }
+        let through: Vec<_> = legs.iter().filter(|l| l.calls.iter().any(|c| c.stop == "SLO")).collect();
+        assert_eq!(through.len(), 6);
+        for (number, origin, dest, slo_time) in [
+            ("774", "SLO", "SAN", "09:11:00"),
+            ("786", "SLO", "SAN", "15:15:00"),
+            ("794", "SLO", "SAN", "19:17:00"),
+            ("757", "LAX", "SLO", "13:53:00"),
+            ("765", "SAN", "SLO", "17:37:00"),
+            ("777", "SAN", "SLO", "23:52:00"),
+        ] {
+            let leg = through.iter().find(|l| l.number == number).unwrap();
+            assert_eq!(leg.calls.first().unwrap().stop, origin);
+            assert_eq!(leg.calls.last().unwrap().stop, dest);
+            assert_eq!(clock(leg.calls.iter().find(|c| c.stop == "SLO").unwrap().arrival), slo_time);
+            for stop in ["GVB", "GUA", "LPS", "GTA"] {
+                assert!(leg.calls.iter().any(|c| c.stop == stop));
+            }
+        }
+    }
+
+    #[test]
     fn repairs_missing_services_without_mutating_shared_calendars_and_is_idempotent() -> Result<()> {
         let root = std::env::temp_dir().join(format!("surfliner-fixture-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
         std::fs::create_dir_all(&root)?;
         let outcome = (|| -> Result<()> {
             let mut stops = String::from("stop_id,stop_name\n");
             let mut ids = HashSet::new();
-            for leg in legs() {
+            for leg in regular_legs().into_iter().chain(emergency_legs()) {
                 for c in leg.calls {
                     if ids.insert(c.stop) { stops.push_str(&format!("{},{}\n", c.stop, c.stop)); }
                 }
@@ -530,16 +652,20 @@ mod tests {
             std::fs::write(root.join("stops.txt"), stops)?;
             std::fs::write(root.join("agency.txt"), "agency_id,agency_timezone\nAMTK,America/New_York\n")?;
             std::fs::write(root.join("routes.txt"), "route_id,agency_id,route_short_name,route_long_name,route_type\nR,AMTK,,Pacific Surfliner,2\nOTHER,AMTK,,Other,2\n")?;
-            std::fs::write(root.join("trips.txt"), "route_id,service_id,trip_id,trip_short_name,trip_headsign,shape_id\nR,shared,bad777,777,San Luis Obispo,old\nOTHER,shared,unrelated,42,Elsewhere,\nR,inactive,good786,786,San Diego,\n")?;
+            std::fs::write(root.join("trips.txt"), "route_id,service_id,trip_id,trip_short_name,trip_headsign,shape_id\nR,shared,bad777,777,San Luis Obispo,old\nOTHER,shared,unrelated,42,Elsewhere,\nR,inactive,good786,786,San Diego,\nR,shared,good765,765,San Luis Obispo,valid-shape\n")?;
             std::fs::write(root.join("calendar.txt"), "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nshared,1,1,1,1,1,1,1,20261101,20261231\ninactive,0,0,0,0,0,0,0,20261101,20261231\n")?;
             std::fs::write(root.join("calendar_dates.txt"), "service_id,date,exception_type\nshared,20261209,2\n")?;
             let mut times = String::from("trip_id,stop_id,stop_sequence,arrival_time,departure_time,pickup_type,drop_off_type,timepoint\nbad777,SAN,1,15:01:00,15:01:00,0,1,1\nbad777,SLO,2,23:52:00,23:52:00,1,0,1\n");
-            let good = legs().into_iter().find(|l| l.number == "786" && !l.bus).unwrap();
+            let good = emergency_legs().into_iter().find(|l| l.number == "786" && !l.bus).unwrap();
             for (i, c) in good.calls.iter().enumerate() {
                 times.push_str(&format!("good786,{},{},{},{},0,0,1\n", c.stop, i + 1, clock(c.arrival), clock(c.departure)));
             }
+            let good = regular_legs().into_iter().find(|l| l.number == "765" && !l.bus).unwrap();
+            for (i, c) in good.calls.iter().enumerate() {
+                times.push_str(&format!("good765,{},{},{},{},0,0,1\n", c.stop, i + 1, clock(c.arrival), clock(c.departure)));
+            }
             std::fs::write(root.join("stop_times.txt"), times)?;
-            apply(&root)?;
+            apply_window(&root, emergency_legs(), first_day(), last_day(), PREFIX)?;
             verify(&root, first_day(), last_day())?;
             let feed = Feed::read(&root)?;
             let index = Index::new(&feed);
@@ -555,6 +681,24 @@ mod tests {
                 if value(t, "trip_id").starts_with(PREFIX) {
                     assert!(!index.active(t, date(2026, 11, 15)));
                     assert!(!index.active(t, date(2026, 12, 8)));
+                }
+            }
+            apply(&root)?;
+            verify(&root, first_day(), last_day())?;
+            verify(&root, date(2026, 12, 8), date(2026, 12, 31))?;
+            let feed = Feed::read(&root)?;
+            let index = Index::new(&feed);
+            let good = feed.trips.rows.iter().find(|t| value(t, "trip_id") == "good765").unwrap();
+            assert!(index.active(good, date(2026, 12, 8)));
+            assert!(!index.active(good, last_day()));
+            assert_eq!(value(good, "shape_id"), "valid-shape");
+            assert_eq!(regular_window(&feed)?, Some((date(2026, 12, 8), date(2026, 12, 31))));
+            let bad = feed.trips.rows.iter().find(|t| value(t, "trip_id") == "bad777").unwrap();
+            assert!(!index.active(bad, date(2026, 12, 8)));
+            for t in &feed.trips.rows {
+                if value(t, "trip_id").starts_with("catenary-surfliner-regular-202611-rail-") {
+                    assert!(!index.active(t, last_day()));
+                    assert!(!index.active(t, date(2027, 1, 1)));
                 }
             }
             let files = ["routes.txt", "trips.txt", "stop_times.txt", "calendar.txt", "calendar_dates.txt"];

@@ -111,6 +111,23 @@ source feed's unrelated calendar-date exceptions are preserved.
 The integration test checks all three weekday departure examples for each
 direction, in addition to train 1's 05:35 Los Angeles arrival on November 16.
 
+### Pacific Surfliner regular rail timetable
+
+The emergency rail/bus-bridge override remains limited to November 16–December
+7, 2026. Beginning December 8, the fixer applies the regular rail timetable
+effective November 1, 2026 (Pacific Surfliner publication 13327457052_A, revised
+November 16), within the date coverage of the upstream Surfliner rail calendar.
+All 27 daily train numbers are checked, including through trains 757, 765 and
+777 northbound and 774, 786 and 794 southbound, which again serve San Luis Obispo,
+Grover Beach, Guadalupe and Lompoc by rail.
+
+Matching upstream trips are reused, retaining their trip IDs and shapes.
+Missing variants are synthesized with private service calendars and incorrect
+rail variants are disabled only on the corresponding service dates. The
+numbered Amtrak Connection Routes 17 and 39 are outside this rail update.
+The no-pfaedle regression suite validates the historical and regular timetables
+separately.
+
 ### Coast Starlight rolling historical coverage
 
 Coast Starlight trains 11 (Seattle to Los Angeles) and 14 (Los Angeles to
