@@ -477,6 +477,12 @@ fn daily_surfliner_emergency_schedule_november_23_to_29() -> Result<(), Box<dyn 
     surfliner::verify(Path::new("amtrak-gtfs"), date(2026, 11, 23), date(2026, 11, 29))
 }
 
+#[test]
+#[ignore = "requires processed Amtrak GTFS; run scripts/test-amtrak-no-pfaedle.sh"]
+fn daily_surfliner_regular_schedule_after_bus_bridge() -> Result<(), Box<dyn Error + Send + Sync>> {
+    surfliner::verify_regular(Path::new("amtrak-gtfs"))
+}
+
 #[path = "../src/coast_starlight.rs"]
 mod coast_starlight;
 
